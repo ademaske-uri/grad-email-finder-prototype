@@ -2,8 +2,8 @@
 """List student profile URLs linked from Emory's Rollins PhD directory page.
 
 Usage:
-    python grad-email-finder-prototype/scripts/list_sph_phd_student_profiles.py
-    python grad-email-finder-prototype/scripts/list_sph_phd_student_profiles.py --output sph-phd-student-profiles.csv
+    python scripts/list_sph_phd_student_profiles.py
+    python scripts/list_sph_phd_student_profiles.py --output sph-phd-student-profiles.csv
 """
 
 import argparse
