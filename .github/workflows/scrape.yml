@@ -22,7 +22,7 @@ jobs:
         run: python -m pip install requests beautifulsoup4
 
       - name: Scrape directory mailto links
-        run: python scripts/scrape_emory_directories.py
+        run: python .github/workflows/scripts/scrape_emory_directories.py
 
       - name: Commit and push if the data changed
         run: |
