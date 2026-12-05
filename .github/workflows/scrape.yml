@@ -26,7 +26,7 @@ jobs:
         run: python -m pip install requests beautifulsoup4
 
       - name: Scrape health science directory
-        run: python .github/workflows/scripts/find_emory_grad_student_pages.pylist_sph_phd_student_profiles.py
+        run: python .github/workflows/scripts/list_sph_phd_student_profiles.py
       
       - name: Scrape directory mailto links
         run: python .github/workflows/scripts/scrape_emory_directories.py
