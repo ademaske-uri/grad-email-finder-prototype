@@ -5,10 +5,36 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import unquote, urlsplit
 
+from pathlib import Path
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+PROFILE_CSV = REPOSITORY_ROOT / "sph-phd-student-profiles.csv"
+
+
+def load_directories():
+    directories = dict(DIRECTORIES)
+
+    with PROFILE_CSV.open(newline="", encoding="utf-8") as profiles:
+        for row in csv.DictReader(profiles):
+            url = (row.get("url") or "").strip()
+            parts = urlsplit(url)
+            if (parts.scheme != "https"
+                    or parts.hostname != "sph.emory.edu"
+                    or not parts.path.startswith("/profile/phd-student/")):
+                continue
+
+            slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+            if slug:
+                directories[f"Rollins School of Public Health: {slug}"] = url
+
+    return directories
+
 import requests
 from bs4 import BeautifulSoup
 
 OUTPUT = "emory-graduate-students.csv"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+PROFILE_CSV = REPOSITORY_ROOT / "sph-phd-student-profiles.csv"
 DIRECTORIES = {
     "Philosophy": "https://philosophy.emory.edu/graduate/students.html",
     "Economics": "https://economics.emory.edu/people/students.html",
@@ -19,6 +45,7 @@ DIRECTORIES = {
     "Mathematics": "https://mathematics.emory.edu/people/grad-students.html",
 }
 FIELDS = ("name", "department", "position", "email", "source")
+MAX_WORKERS = 8
 LOG = logging.getLogger(__name__)
 
 
@@ -57,19 +84,19 @@ def scrape_directory(department, url):
     LOG.info("Found %d mailto links at %s", len(records), url)
     return records
 
-
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    directories = load_directories()
     records = []
 
-    with ThreadPoolExecutor(max_workers=len(DIRECTORIES)) as pool:
+    with ThreadPoolExecutor(max_workers=min(8, len(directories))) as pool:
         futures = {
             pool.submit(scrape_directory, department, url): url
-            for department, url in DIRECTORIES.items()
+            for department, url in directories.items()
         }
         for future in as_completed(futures):
             records.extend(future.result())
-
+            
     unique = {(row["email"].lower(), row["source"]): row for row in records}
     rows = sorted(
         unique.values(),
