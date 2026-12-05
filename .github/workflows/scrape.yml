@@ -24,6 +24,9 @@ jobs:
       - name: Scrape directory mailto links
         run: python .github/workflows/scripts/scrape_emory_directories.py
 
+      - name: Scrape health science directory
+        run: python scripts/list_sph_phd_student_profiles.py
+
       - name: Commit and push if the data changed
         run: |
           git config user.name "GitHub Actions"
