@@ -20,7 +20,7 @@ from bs4 import BeautifulSoup
 
 START_URL = "https://www.emory.edu/"
 USER_AGENT = "EmoryGraduateStudentPageFinder/1.0 (polite public-page research crawler)"
-TERMS = ("emory.edu", "graduate", "student")
+TERMS = ("emory.edu", "graduate")
 LOG = logging.getLogger("emory_page_finder")
 
 
