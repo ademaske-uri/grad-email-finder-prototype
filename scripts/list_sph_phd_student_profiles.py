@@ -9,6 +9,7 @@ Usage:
 import argparse
 import csv
 import logging
+from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 
 import requests
@@ -34,8 +35,9 @@ def profile_url(href, base_url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", default="sph-phd-student-profiles.csv",
-                        help="CSV output path (default: sph-phd-student-profiles.csv)")
+    default_output = Path(__file__).resolve().parents[1] / "sph-phd-student-profiles.csv"
+    parser.add_argument("--output", default=default_output,
+                        help=f"CSV output path (default: {default_output})")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
