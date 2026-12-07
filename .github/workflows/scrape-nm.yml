@@ -26,7 +26,7 @@ jobs:
         run: python -m pip install requests beautifulsoup4
 
       - name: Scrape directory mailto links
-        run: python .github/workflows/scripts/scrape_nm_directories.py
+        run: python .github/workflows/scripts/list_nm_phd_student_profiles.py
 
       - name: Commit and push if the data changed
         run: |
