@@ -1,7 +1,7 @@
-name: Scrape Emory graduate student directories
+name: Scrape NM graduate student directories
 
 concurrency:
-  group: emory-directory-scrape
+  group: nm-directory-scrape
   cancel-in-progress: false
 
 on:
