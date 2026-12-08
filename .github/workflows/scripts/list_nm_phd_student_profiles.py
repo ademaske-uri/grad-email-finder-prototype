@@ -22,6 +22,7 @@ OUTPUT = "nm-graduate-students.csv"
 FIELDS = ("name", "department", "position", "email", "source")
 USER_AGENT = "UNMGraduateStudentPageFinder/1.0 (polite public-page research crawler)"
 
+#NOTE: DIRECTORY_HINTS currently not used & pointing to wrong pg. -LD.
 DIRECTORY_HINTS = (
     "click here to visit",
     "visit department",
@@ -29,7 +30,7 @@ DIRECTORY_HINTS = (
     "department website",
     "program website",
 )
-PEOPLE_HINTS = ("people", "faculty and staff", "faculty", "staff", "our team")
+PEOPLE_HINTS = ("people")
 ABOUT_HINTS = ("about us", "about the department", "about the program")
 GRADUATE_HINTS = (
     "graduate student",
@@ -40,7 +41,7 @@ GRADUATE_HINTS = (
     "phd student",
     "ph.d. student",
 )
-PROFILE_HINTS = ("profile", "student")
+PROFILE_HINTS = ("profile")
 PROFESSIONAL_HINTS = (
     "professional program",
     "professional programs",
@@ -49,6 +50,51 @@ PROFESSIONAL_HINTS = (
 MAX_PROFILE_LINKS_PER_PAGE = 100
 LOG = logging.getLogger(__name__)
 
+STAGE_PROGRAM = "program"
+STAGE_PROGRAM_GSCHOOL = "program_gschool"
+STAGE_PROGRAM_PROFILE = "program_profile"
+STAGE_PEOPLE = "people"
+STAGE_ABOUT = "about"
+STAGE_GRADUATE = "graduate"
+STAGE_GRAD_PROFILE = "grad_profile"
+
+VALID_STAGES = frozenset({
+    STAGE_PROGRAM,
+    STAGE_PROGRAM_GSCHOOL,
+    STAGE_PROGRAM_PROFILE,
+    STAGE_PEOPLE,
+    STAGE_ABOUT,
+    STAGE_GRADUATE,
+    STAGE_GRAD_PROFILE,
+})
+
+# Keys are the current page stage; values are the page stages it may link to.
+ALLOWED_NEXT_STAGES = {
+    STAGE_PROGRAM: {STAGE_PROGRAM_GSCHOOL},
+    STAGE_PROGRAM_GSCHOOL: {STAGE_PROGRAM_PROFILE},
+    STAGE_PROGRAM_PROFILE: {STAGE_PEOPLE, STAGE_ABOUT},
+    STAGE_PEOPLE: {STAGE_ABOUT, STAGE_GRADUATE},
+    STAGE_ABOUT: {STAGE_PEOPLE, STAGE_GRADUATE},
+    STAGE_GRADUATE: {STAGE_GRAD_PROFILE},
+    STAGE_GRAD_PROFILE: set(),
+}
+
+
+def can_follow_stage(current_stage, link_stage):
+    """Return whether a link is allowed from the current crawl stage."""
+    if current_stage not in VALID_STAGES or link_stage not in VALID_STAGES:
+        return False
+    return link_stage in ALLOWED_NEXT_STAGES[current_stage]
+
+
+def visit(url, department, stage=STAGE_PROGRAM):
+    """Visit a page, using stage to constrain which links may be followed."""
+    if stage not in VALID_STAGES:
+        raise ValueError(f"Unknown crawl stage: {stage}")
+
+    # When classifying a link, determine its target stage, then check:
+    # if can_follow_stage(stage, target_stage):
+    #     visit(link_url, department, target_stage)
 
 def is_unm_host(hostname):
     """Allow UNM and subdomains, while rejecting lookalike domains."""
@@ -261,7 +307,8 @@ def main():
     pages_fetched = 0
     visited = set()
 
-    def visit(url, department, role="program"):
+    def visit(url, department, stage="directory"):
+    # Crawl only the next valid stage.
         nonlocal pages_fetched
 
         url = normalize_url(url, url)
@@ -320,8 +367,9 @@ def main():
         queue.extend((profile_url, "profile") for profile_url in profile_links)
 
         for next_url, next_role in queue:
-            visit(next_url, department, next_role)
+            visit(next_url, department, next_role, stage)
 
+    #NOTE: Change visit(program,_url to incl. what it needs to when lvls are decided. -LD
     for department, program_url in programs:
         visit(program_url, department, "program")
 
