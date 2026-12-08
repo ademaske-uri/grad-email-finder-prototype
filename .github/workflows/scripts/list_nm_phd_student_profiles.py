@@ -366,8 +366,9 @@ def main():
         )
         queue.extend((profile_url, "profile") for profile_url in profile_links)
 
-        for next_url, next_role in queue:
-            visit(next_url, department, next_role, stage)
+        if not can_follow_stage(stage, target_stage):
+            continue
+        visit(next_url, department, target_stage)
 
     #NOTE: Change visit(program,_url to incl. what it needs to when lvls are decided. -LD
     for department, program_url in programs:
