@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Discover UNM graduate programs and collect mailto: links.
+"""Discover UNM graduate programs and collect graduate-student mailto links.
 
-Starts with UNM's graduate-program directory, ignores the Professional Programs
-section, crawls program/people/graduate-student pages within unm.edu, and
-optionally follows individual profile links.
-
-Usage:
-    python .github/workflows/scripts/list_nm_phd_student_profiles.py --output nm-graduate-students.csv
+Starts at the UNM graduate-program directory, skips Professional Programs,
+follows People/About Us/Graduate Students navigation, visits student profiles,
+and writes de-duplicated records to CSV.
 """
 
 import argparse
@@ -20,26 +17,48 @@ from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 import requests
 from bs4 import BeautifulSoup
 
-DIRECTORY_URL = (
-    "https://grad.unm.edu/graduate-programs/degrees-advisors-instructions.html"
-)
+DIRECTORY_URL = "https://grad.unm.edu/graduate-programs/degrees-advisors-instructions.html"
 OUTPUT = "nm-graduate-students.csv"
 FIELDS = ("name", "department", "position", "email", "source")
 USER_AGENT = "UNMGraduateStudentPageFinder/1.0 (polite public-page research crawler)"
-GRADUATE_TERMS = ("graduate student", "graduate students", "grad student", "grad students")
+
+DIRECTORY_HINTS = (
+    "click here to visit",
+    "visit department",
+    "visit program",
+    "department website",
+    "program website",
+)
+PEOPLE_HINTS = ("people", "faculty and staff", "faculty", "staff", "our team")
+ABOUT_HINTS = ("about us", "about the department", "about the program")
+GRADUATE_HINTS = (
+    "graduate student",
+    "graduate students",
+    "grad student",
+    "grad students",
+    "doctoral student",
+    "phd student",
+    "ph.d. student",
+)
+PROFILE_HINTS = ("profile", "student")
+PROFESSIONAL_HINTS = (
+    "professional program",
+    "professional programs",
+    "professional degree",
+)
 MAX_PROFILE_LINKS_PER_PAGE = 100
 LOG = logging.getLogger(__name__)
 
 
 def is_unm_host(hostname):
-    """Allow UNM and its subdomains, but not lookalike domains."""
+    """Allow UNM and subdomains, while rejecting lookalike domains."""
     hostname = (hostname or "").lower().rstrip(".")
     return hostname == "unm.edu" or hostname.endswith(".unm.edu")
 
 
 def normalize_url(url, base_url):
-    """Normalize an HTTP(S) URL within the unm.edu domain."""
-    absolute, _ = urldefrag(urljoin(base_url, url))
+    """Normalize an HTTP(S) URL and restrict it to unm.edu."""
+    absolute, _ = urldefrag(urljoin(base_url, url or ""))
     parts = urlsplit(absolute)
     if parts.scheme not in ("http", "https") or not is_unm_host(parts.hostname):
         return None
@@ -49,26 +68,51 @@ def normalize_url(url, base_url):
 
 
 def mailto_address(href):
-    """Return a trimmed email address from a mailto: link."""
-    if not href.lower().startswith("mailto:"):
+    """Return a valid mailto address, excluding mailto query parameters."""
+    if not href or not href.lower().startswith("mailto:"):
         return None
-    address = href[6:].strip().split("?", 1)[0]
-    address = address.strip()
-    return address if "@" in address and "." in address.rsplit("@", 1)[-1] else None
+    address = href[7:].strip().split("?", 1)[0].strip()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", address):
+        return None
+    return address
+
+
+def clean_name(label):
+    """Clean an anchor label into a plausible person name."""
+    label = re.sub(r"\s+", " ", (label or "")).strip(" \t\r\n-|–—")
+    if not label or "@" in label or len(label) > 100:
+        return ""
+    return label
+
+
+def infer_name(anchor):
+    """Infer a name from the link label or nearest container text."""
+    name = clean_name(anchor.get_text(" ", strip=True))
+    if name:
+        return name
+
+    parent = anchor.find_parent(["li", "p", "td", "dd", "div"])
+    if not parent:
+        return ""
+
+    text = " ".join(parent.get_text(" ", strip=True).split())
+    for mailto in parent.find_all("a", href=re.compile(r"^mailto:", re.I)):
+        mailto_label = " ".join(mailto.get_text(" ", strip=True).split())
+        if mailto_label:
+            text = text.replace(mailto_label, "", 1)
+    return clean_name(text)
 
 
 def extract_mailtos(soup, source_url, department):
-    """Extract name, department, position, email, and source records."""
+    """Extract records for all mailto links on a page."""
     records = []
     for anchor in soup.find_all("a", href=True):
-        email = mailto_address(anchor["href"].strip())
+        email = mailto_address(anchor.get("href", "").strip())
         if not email:
             continue
-        label = anchor.get_text(" ", strip=True)
-        name = "" if "@" in label else label
         records.append(
             {
-                "name": name,
+                "name": infer_name(anchor),
                 "department": department,
                 "position": "Graduate Student",
                 "email": email,
@@ -78,29 +122,74 @@ def extract_mailtos(soup, source_url, department):
     return records
 
 
-def text_is_profile_page(soup):
-    """Best-effort detection of an individual profile page."""
-    title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
-    headings = " ".join(
-        heading.get_text(" ", strip=True).casefold()
-        for heading in soup.find_all(re.compile("^h[1-3]$"))
-    )
-    return bool(title or headings) and not any(
-        term in f"{title} {headings}" for term in GRADUATE_TERMS
-)
-
-
-def graduate_link(anchor, base_url):
-    """Identify a likely graduate-student or profile link."""
+def link_text_and_path(anchor, base_url):
+    """Return normalized link text and URL path for routing decisions."""
     href = normalize_url(anchor.get("href", ""), base_url)
+    text = " ".join(anchor.get_text(" ", strip=True).split()).casefold()
+    path = urlsplit(href).path.casefold() if href else ""
+    return href, text, path
+
+
+def is_hint_match(text, path, hints):
+    """Match an anchor or URL path against routing hints."""
+    return any(hint in text or hint.replace(" ", "-") in path for hint in hints)
+
+
+def extract_directory_programs(soup, base_url):
+    """Extract academic program links and stop at Professional Programs."""
+    programs = []
+    in_professional_section = False
+
+    for element in soup.find_all(
+        ["h1", "h2", "h3", "h4", "table", "tr", "ul", "li"]
+    ):
+        text = " ".join(element.get_text(" ", strip=True).split()).casefold()
+
+        if element.name in ("h1", "h2", "h3", "h4"):
+            if any(hint in text for hint in PROFESSIONAL_HINTS):
+                in_professional_section = True
+            elif in_professional_section:
+                in_professional_section = False
+
+        if in_professional_section:
+            continue
+
+        if element.name in ("tr", "li"):
+            for anchor in element.find_all("a", href=True):
+                url, label, _ = link_text_and_path(anchor, base_url)
+                if not url:
+                    continue
+                name = clean_name(label)
+                if name:
+                    programs.append((name, url))
+
+    return list(dict.fromkeys(programs))
+
+
+def page_text(soup):
+    """Return normalized visible text for page-level routing decisions."""
+    return " ".join(soup.get_text(" ", strip=True).split()).casefold()
+
+
+def classify_link(anchor, base_url):
+    """Classify a link as people, about, graduate-student, or profile navigation."""
+    href, text, path = link_text_and_path(anchor, base_url)
     if not href:
-        return None
-    text = anchor.get_text(" ", strip=True).casefold()
-    path = urlsplit(href).path.casefold()
-    return href if any(
-        term in text or term.replace(" ", "-") in path
-        for term in GRADUATE_TERMS
-    ) else None
+        return href, set()
+
+    classes = set()
+    combined = f"{text} {path}"
+
+    if is_hint_match(text, path, PEOPLE_HINTS):
+        classes.add("people")
+    if is_hint_match(text, path, ABOUT_HINTS):
+        classes.add("about")
+    if is_hint_match(text, path, GRADUATE_HINTS):
+        classes.add("graduate")
+    if is_hint_match(text, path, PROFILE_HINTS):
+        classes.add("profile")
+
+    return href, classes
 
 
 def main():
@@ -144,7 +233,8 @@ def main():
             response = session.get(url, timeout=30, allow_redirects=True)
             last_request_at = time.monotonic()
             response.raise_for_status()
-            if "text/html" not in response.headers.get("Content-Type", "").lower():
+            content_type = response.headers.get("Content-Type", "").lower()
+            if "text/html" not in content_type:
                 return None
             if not is_unm_host(urlsplit(response.url).hostname):
                 LOG.warning("Skipping redirect outside unm.edu: %s", response.url)
@@ -157,39 +247,23 @@ def main():
 
     directory_response = get(DIRECTORY_URL)
     if directory_response is None:
-        parser.error(f"could not fetch graduate-program directory: {DIRECTORY_URL}")
+        parser.error(
+            f"could not fetch graduate-program directory: {DIRECTORY_URL}"
+        )
 
     directory_soup = BeautifulSoup(directory_response.content, "html.parser")
-    programs = []
-    professional_section = False
-
-    for element in directory_soup.find_all(["h1", "h2", "h3", "b", "strong", "tr"]):
-        heading_text = element.get_text(" ", strip=True).casefold()
-        if "professional program" in heading_text:
-            professional_section = True
-            continue
-        if professional_section:
-            continue
-
-        if element.name == "tr":
-            for anchor in element.find_all("a", href=True):
-                url = normalize_url(anchor["href"], directory_response.url)
-                if url:
-                    name = anchor.get_text(" ", strip=True)
-                    if name:
-                        programs.append((name, url))
-        elif element.name in ("h1", "h2", "h3"):
-            professional_section = "professional program" in heading_text
-
-    # Deduplicate programs while preserving the directory order.
-    unique_programs = list(dict.fromkeys(programs))
+    programs = extract_directory_programs(
+        directory_soup,
+        directory_response.url,
+    )
 
     records = {}
     pages_fetched = 0
     visited = set()
 
-    def visit(url, department):
+    def visit(url, department, role="program"):
         nonlocal pages_fetched
+
         url = normalize_url(url, url)
         if not url or url in visited or pages_fetched >= args.max_pages:
             return
@@ -199,6 +273,7 @@ def main():
         if response is None:
             return
         pages_fetched += 1
+
         final_url = normalize_url(response.url, response.url)
         soup = BeautifulSoup(response.content, "html.parser")
 
@@ -206,53 +281,49 @@ def main():
             key = (record["email"].casefold(), record["source"])
             records[key] = record
 
-        anchors = soup.find_all("a", href=True)
+        text = page_text(soup)
+        has_graduate_listing = any(hint in text for hint in GRADUATE_HINTS)
 
-        # A graduate-students page may contain mailto links directly.
-        graduate_pages = []
-        profile_pages = []
+        navigation = {}
+        profile_links = []
 
-        for anchor in anchors:
-            href = normalize_url(anchor["href"], final_url)
-            if not href:
+        for anchor in soup.find_all("a", href=True):
+            href, classes = classify_link(anchor, final_url)
+            if not href or href in visited:
                 continue
-            label = anchor.get_text(" ", strip=True).casefold()
-            path = urlsplit(href).path.casefold()
 
-            graduate_match = any(
-                term in label or term.replace(" ", "-") in path
-                for term in GRADUATE_TERMS
-            )
-            if graduate_match:
-                graduate_pages.append(href)
-            elif text_is_profile_page(soup):
-                profile_pages.append(href)
+            if "graduate" in classes:
+                navigation[href] = "graduate"
+            elif "people" in classes:
+                navigation[href] = "people"
+            elif "about" in classes:
+                navigation[href] = "about"
 
-        for graduate_page in graduate_pages:
-            visit(graduate_page, department)
+            if role in ("graduate", "people") or has_graduate_listing:
+                label = " ".join(
+                    anchor.get_text(" ", strip=True).split()
+                ).casefold()
+                href_path = urlsplit(href).path.casefold()
+                if (
+                    "profile" in classes
+                    or "/profile/" in href_path
+                    or "student" in href_path
+                    or (label and "student" in label)
+                ):
+                    if len(profile_links) < MAX_PROFILE_LINKS_PER_PAGE:
+                        profile_links.append(href)
 
-        # Link only into profile-like individual pages from a graduate page.
-        if any(
-            graduate_match
-            for graduate_match in (
-                any(term in soup.get_text(" ", strip=True).casefold()
-                    for term in GRADUATE_TERMS)
-            )
-        ):
-            for anchor in anchors:
-                href = normalize_url(anchor["href"], final_url)
-                if not href or href in visited:
-                    continue
-                label = anchor.get_text(" ", strip=True).casefold()
-                if "people" not in label and "profile" not in label:
-                    continue
-                profile_pages.append(href)
+        queue = deque(
+            (next_url, next_role)
+            for next_url, next_role in navigation.items()
+        )
+        queue.extend((profile_url, "profile") for profile_url in profile_links)
 
-            for profile_page in profile_pages[:MAX_PROFILE_LINKS_PER_PAGE]:
-                visit(profile_page, department)
+        for next_url, next_role in queue:
+            visit(next_url, department, next_role)
 
-    for department, program_url in unique_programs:
-        visit(program_url, department)
+    for department, program_url in programs:
+        visit(program_url, department, "program")
 
     rows = sorted(
         records.values(),
