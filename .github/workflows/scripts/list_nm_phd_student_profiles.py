@@ -190,34 +190,67 @@ def link_parts(anchor, base_url, allowed_hosts):
     return href, label, path
 
 
+def directory_link_context(anchor):
+    """Get the link label plus its nearest useful directory-item context."""
+    label = " ".join(anchor.get_text(" ", strip=True).split())
+    container = anchor.find_parent(["li", "tr", "td", "p"])
+
+    if container:
+        context = " ".join(container.get_text(" ", strip=True).split())
+    else:
+        context = label
+
+    return label, context
+
+
+def is_in_professional_section(anchor):
+    """Skip links whose closest preceding heading identifies professional programs."""
+    heading = anchor.find_previous(["h1", "h2", "h3", "h4"])
+    if not heading:
+        return False
+
+    heading_text = " ".join(heading.get_text(" ", strip=True).split())
+    return has_hint(heading_text, PROFESSIONAL_HINTS)
+
+
 def directory_program_links(soup, base_url):
-    """Find program links in directory rows containing one of PROGRAM_HINTS."""
+    """Find program links anywhere in the directory using degree hints."""
     programs = []
 
     for anchor in soup.find_all("a", href=True):
-        row = anchor.find_parent("tr")
-        if not row:
+        label, context = directory_link_context(anchor)
+
+        # The degree may be in the link itself or in its nearest list/table/
+        # paragraph container; do not assume the directory uses table rows.
+        if not (
+            has_hint(label, PROGRAM_HINTS)
+            or has_hint(context, PROGRAM_HINTS)
+        ):
             continue
 
-        row_text = " ".join(row.get_text(" ", strip=True).split())
-        if has_hint(row_text, PROFESSIONAL_HINTS):
-            continue
-        if not has_hint(row_text, PROGRAM_HINTS):
-            continue
-
-        label = " ".join(anchor.get_text(" ", strip=True).split())
-        if PROGRAM_GSCHOOL_HINT in label.casefold():
+        if (
+            has_hint(context, PROFESSIONAL_HINTS)
+            or is_in_professional_section(anchor)
+            or PROGRAM_GSCHOOL_HINT in label.casefold()
+        ):
             continue
 
         href = normalize_crawl_url(anchor.get("href", ""), base_url, set())
         if not href or href == base_url:
             continue
 
+        # Use the link label as the department name when possible. For a
+        # generic label, remove degree hints from the surrounding context.
         name = clean_name(label)
+        if not name or PROGRAM_GSCHOOL_HINT in name.casefold():
+            name = context
+            for hint in PROGRAM_HINTS:
+                name = re.sub(re.escape(hint), "", name, flags=re.I)
+            name = clean_name(name)
+
         if name:
             programs.append((name, href))
 
-    # Preserve directory order while removing duplicate name/URL pairs.
     return list(dict.fromkeys(programs))
 
 
@@ -264,12 +297,9 @@ def looks_like_person_name(label):
         return False
 
     words = name.split()
-    if not 2 <= len(words) <= 5:
-        return False
-    if any(char.isdigit() for char in name):
+    if not 2 <= len(words) <= 5 or any(char.isdigit() for char in name):
         return False
 
-    # Navigation labels and common non-name phrases are not profile names.
     excluded = {
         "about us",
         "contact us",
@@ -397,12 +427,14 @@ def main():
             ).lower():
                 return None
 
-            final_host = (urlsplit(response.url).hostname or "").lower().rstrip(".")
-            if not (
-                is_unm_host(final_host)
-                or final_host in allowed_hosts
-            ):
-                LOG.warning("Skipping redirect to unapproved host: %s", response.url)
+            final_host = (
+                (urlsplit(response.url).hostname or "").lower().rstrip(".")
+            )
+            if not (is_unm_host(final_host) or final_host in allowed_hosts):
+                LOG.warning(
+                    "Skipping redirect to unapproved host: %s",
+                    response.url,
+                )
                 return None
 
             return response
@@ -426,11 +458,11 @@ def main():
             LOG.warning("Skipping unknown stage %r for %s", stage, url)
             continue
 
-        # Each department gets its own approved external program-site host.
-        program_host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        # The page's own hostname is approved for its own subsequent links.
+        page_host = (urlsplit(url).hostname or "").lower().rstrip(".")
         allowed_hosts = set()
-        if program_host and not is_unm_host(program_host):
-            allowed_hosts.add(program_host)
+        if page_host and not is_unm_host(page_host):
+            allowed_hosts.add(page_host)
 
         visit_key = (url, stage, department.casefold())
         if visit_key in visited:
@@ -446,8 +478,13 @@ def main():
         soup = BeautifulSoup(response.content, "html.parser")
         LOG.info("Stage %s: %s", stage, final_url)
 
-        def enqueue(target_url, target_stage, target_department=department,
-                    target_name="", referring_page=final_url):
+        def enqueue(
+            target_url,
+            target_stage,
+            target_department=department,
+            target_name="",
+            referring_page=final_url,
+        ):
             """Queue a link only when the stage transition is allowed."""
             if target_stage not in ALLOWED_NEXT_STAGES[stage]:
                 return
@@ -463,7 +500,8 @@ def main():
 
         if stage == STAGE_PROGRAM:
             for program_name, program_url in directory_program_links(
-                soup, final_url
+                soup,
+                final_url,
             ):
                 enqueue(
                     program_url,
@@ -473,22 +511,19 @@ def main():
             continue
 
         if stage == STAGE_PROGRAM_GSCHOOL:
-            # The graduate-school profile should contain an explicit
-            # "click here to visit" link to the department/program website.
+            # Follow only the anchor whose visible text says
+            # "click here to visit".
             for anchor in soup.find_all("a", href=True):
                 label = " ".join(anchor.get_text(" ", strip=True).split())
                 if PROGRAM_GSCHOOL_HINT not in label.casefold():
                     continue
 
-                program_url = normalize_http_url(anchor.get("href", ""), final_url)
+                program_url = normalize_http_url(
+                    anchor.get("href", ""),
+                    final_url,
+                )
                 if not program_url or is_event_url(program_url):
                     continue
-
-                # Only this explicitly selected program-site host is added to
-                # the allowlist for subsequent pages in this department crawl.
-                host = (urlsplit(program_url).hostname or "").lower().rstrip(".")
-                if host and not is_unm_host(host):
-                    allowed_hosts.add(host)
 
                 enqueue(program_url, STAGE_PROGRAM_PROFILE)
             continue
@@ -498,33 +533,41 @@ def main():
             about_links = []
 
             for anchor in soup.find_all("a", href=True):
-                href, label, _ = link_parts(anchor, final_url, allowed_hosts)
+                href, label, path = link_parts(
+                    anchor,
+                    final_url,
+                    allowed_hosts,
+                )
                 if not href or is_event_url(href):
                     continue
 
-                if PEOPLE_HINT in label.casefold():
+                link_text = f"{label} {path}".casefold()
+                if PEOPLE_HINT in link_text:
                     people_links.append(href)
-                elif has_hint(label, ABOUT_HINTS):
+                elif has_hint(link_text, ABOUT_HINTS):
                     about_links.append(href)
 
             # Prefer People; use About Us only when no People link was found.
-            selected = (
+            target_stage, links = (
                 (STAGE_PEOPLE, people_links)
                 if people_links
                 else (STAGE_ABOUT, about_links)
             )
-            target_stage, links = selected
             for next_url in dict.fromkeys(links):
                 enqueue(next_url, target_stage)
             continue
 
         if stage == STAGE_PEOPLE:
             for anchor in soup.find_all("a", href=True):
-                href, label, _ = link_parts(anchor, final_url, allowed_hosts)
+                href, label, path = link_parts(
+                    anchor,
+                    final_url,
+                    allowed_hosts,
+                )
                 if (
                     href
                     and not is_event_url(href)
-                    and has_hint(label, GRADUATE_HINTS)
+                    and has_hint(f"{label} {path}", GRADUATE_HINTS)
                 ):
                     enqueue(href, STAGE_GRADUATE)
             continue
@@ -534,22 +577,28 @@ def main():
             people_links = []
 
             for anchor in soup.find_all("a", href=True):
-                href, label, _ = link_parts(anchor, final_url, allowed_hosts)
+                href, label, path = link_parts(
+                    anchor,
+                    final_url,
+                    allowed_hosts,
+                )
                 if not href or is_event_url(href):
                     continue
-                if has_hint(label, GRADUATE_HINTS):
+
+                link_text = f"{label} {path}".casefold()
+                if has_hint(link_text, GRADUATE_HINTS):
                     graduate_links.append(href)
-                if PEOPLE_HINT in label.casefold():
+                if PEOPLE_HINT in link_text:
                     people_links.append(href)
 
-            # If a Graduate link exists, prefer it. Otherwise continue via People.
-            selected_stage, links = (
+            # Prefer Graduate when present; otherwise continue via People.
+            target_stage, links = (
                 (STAGE_GRADUATE, graduate_links)
                 if graduate_links
                 else (STAGE_PEOPLE, people_links)
             )
             for next_url in dict.fromkeys(links):
-                enqueue(next_url, selected_stage)
+                enqueue(next_url, target_stage)
             continue
 
         if stage == STAGE_GRADUATE:
@@ -558,11 +607,12 @@ def main():
                 for record in records:
                     key = (record["email"].casefold(), record["source"])
                     email_records[key] = record
-                # As in the protocol, use the listing's mailto links when present.
                 continue
 
             for profile_url, name in profile_links(
-                soup, final_url, allowed_hosts
+                soup,
+                final_url,
+                allowed_hosts,
             ):
                 enqueue(
                     profile_url,
@@ -578,9 +628,8 @@ def main():
                 key = (record["email"].casefold(), record["source"])
                 email_records[key] = record
 
-            name = profile_name(soup, expected_name)
             profile_records[final_url] = {
-                "name": name,
+                "name": profile_name(soup, expected_name),
                 "department": department,
                 "position": "Graduate Student",
                 "profile_url": final_url,
