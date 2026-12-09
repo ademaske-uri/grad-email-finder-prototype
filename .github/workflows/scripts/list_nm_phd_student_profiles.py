@@ -497,7 +497,11 @@ def main():
             )
 
         if stage == STAGE_PROGRAM:
-            for program_name, program_url in directory_program_links(soup, final_url):
+            found = directory_program_links(soup, final_url)
+            LOG.info("Directory: found %d qualifying program links", len(found))
+        
+            for program_name, program_url in found:
+                LOG.info("Program: %s -> %s", program_name, program_url)
                 enqueue(
                     program_url,
                     STAGE_PROGRAM_PROFILE,
