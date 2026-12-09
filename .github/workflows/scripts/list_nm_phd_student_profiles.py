@@ -214,44 +214,41 @@ def is_in_professional_section(anchor):
 
 
 def directory_program_links(soup, base_url):
-    """Find department-site links for directory entries with degree hints."""
+    """Find departmental links whose directory entry contains a degree hint."""
     programs = []
 
     for anchor in soup.find_all("a", href=True):
         label = " ".join(anchor.get_text(" ", strip=True).split())
-        if PROGRAM_GSCHOOL_HINT not in label.casefold():
+        if "click here to visit" not in label.casefold():
             continue
 
-        # Check the entry's surrounding text, not the anchor label.
+        # Search progressively broader containers for one of the degree hints.
         context = ""
-        for parent in anchor.parents:
-            if parent.name not in ("li", "tr", "td", "p", "div"):
-                continue
-
+        parent = anchor.parent
+        while parent and getattr(parent, "name", None) in (
+            "span", "div", "p", "td", "li"
+        ):
             candidate = " ".join(parent.get_text(" ", strip=True).split())
             if has_hint(candidate, PROGRAM_HINTS):
                 context = candidate
                 break
+            parent = parent.parent
 
         if not context:
             continue
-        if (
-            has_hint(context, PROFESSIONAL_HINTS)
-            or is_in_professional_section(anchor)
-        ):
+        if has_hint(context, PROFESSIONAL_HINTS):
             continue
 
         href = normalize_crawl_url(anchor.get("href", ""), base_url, set())
-        if not href or is_event_url(href):
+        if not href or href == base_url or is_event_url(href):
             continue
 
-        # Use the surrounding program-entry text as its department label.
         name = context.replace(label, "").strip(" :-–—")
-        name = clean_name(name) or context
+        name = clean_name(name) or clean_name(context)
         programs.append((name, href))
 
     return list(dict.fromkeys(programs))
-
+    
 def extract_mailtos(soup, source_url, department):
     """Create email records from mailto links on a page."""
     records = []
@@ -508,7 +505,7 @@ def main():
                     target_department=program_name,
                 )
             continue
-
+            
         if stage == STAGE_PROGRAM_GSCHOOL:
             # Follow only the anchor whose visible text says
             # "click here to visit".
