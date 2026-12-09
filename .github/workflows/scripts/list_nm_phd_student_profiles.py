@@ -63,7 +63,7 @@ VALID_STAGES = frozenset(
 
 # Each key is the current stage; each value lists allowed next stages.
 ALLOWED_NEXT_STAGES = {
-    STAGE_PROGRAM: {STAGE_PROGRAM_GSCHOOL},
+    STAGE_PROGRAM: {STAGE_PROGRAM_PROFILE},
     STAGE_PROGRAM_GSCHOOL: {STAGE_PROGRAM_PROFILE},
     STAGE_PROGRAM_PROFILE: {STAGE_PEOPLE, STAGE_ABOUT},
     STAGE_PEOPLE: {STAGE_ABOUT, STAGE_GRADUATE},
@@ -214,45 +214,43 @@ def is_in_professional_section(anchor):
 
 
 def directory_program_links(soup, base_url):
-    """Find program links anywhere in the directory using degree hints."""
+    """Find department-site links for directory entries with degree hints."""
     programs = []
 
     for anchor in soup.find_all("a", href=True):
-        label, context = directory_link_context(anchor)
-
-        # The degree may be in the link itself or in its nearest list/table/
-        # paragraph container; do not assume the directory uses table rows.
-        if not (
-            has_hint(label, PROGRAM_HINTS)
-            or has_hint(context, PROGRAM_HINTS)
-        ):
+        label = " ".join(anchor.get_text(" ", strip=True).split())
+        if PROGRAM_GSCHOOL_HINT not in label.casefold():
             continue
 
+        # Check the entry's surrounding text, not the anchor label.
+        context = ""
+        for parent in anchor.parents:
+            if parent.name not in ("li", "tr", "td", "p", "div"):
+                continue
+
+            candidate = " ".join(parent.get_text(" ", strip=True).split())
+            if has_hint(candidate, PROGRAM_HINTS):
+                context = candidate
+                break
+
+        if not context:
+            continue
         if (
             has_hint(context, PROFESSIONAL_HINTS)
             or is_in_professional_section(anchor)
-            or PROGRAM_GSCHOOL_HINT in label.casefold()
         ):
             continue
 
         href = normalize_crawl_url(anchor.get("href", ""), base_url, set())
-        if not href or href == base_url:
+        if not href or is_event_url(href):
             continue
 
-        # Use the link label as the department name when possible. For a
-        # generic label, remove degree hints from the surrounding context.
-        name = clean_name(label)
-        if not name or PROGRAM_GSCHOOL_HINT in name.casefold():
-            name = context
-            for hint in PROGRAM_HINTS:
-                name = re.sub(re.escape(hint), "", name, flags=re.I)
-            name = clean_name(name)
-
-        if name:
-            programs.append((name, href))
+        # Use the surrounding program-entry text as its department label.
+        name = context.replace(label, "").strip(" :-–—")
+        name = clean_name(name) or context
+        programs.append((name, href))
 
     return list(dict.fromkeys(programs))
-
 
 def extract_mailtos(soup, source_url, department):
     """Create email records from mailto links on a page."""
@@ -499,13 +497,10 @@ def main():
             )
 
         if stage == STAGE_PROGRAM:
-            for program_name, program_url in directory_program_links(
-                soup,
-                final_url,
-            ):
+            for program_name, program_url in directory_program_links(soup, final_url):
                 enqueue(
                     program_url,
-                    STAGE_PROGRAM_GSCHOOL,
+                    STAGE_PROGRAM_PROFILE,
                     target_department=program_name,
                 )
             continue
