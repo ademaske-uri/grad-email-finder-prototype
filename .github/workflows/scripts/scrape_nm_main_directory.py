@@ -1,24 +1,50 @@
-"""Collect mailto links and their anchor labels from New Mexico directory pages."""
+"""Collect graduate-program links whose anchor text includes a degree label."""
 
 import csv
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urljoin
 
 import requests
 from bs4 import BeautifulSoup
 
 OUTPUT = "nm-graduate-programs.csv"
 DIRECTORIES = {
-    "Grad Program (University of New Mexico)": "https://grad.unm.edu/graduate-programs/degrees-advisors-instructions.html",
-    }
-FIELDS = ("source")
+    "Grad Program (University of New Mexico)": (
+        "https://grad.unm.edu/graduate-programs/"
+        "degrees-advisors-instructions.html"
+    ),
+}
+DEGREE_LABELS = (
+    "(MA)",
+    "(MS)",
+    "(PhD)",
+    "(MA and PhD)",
+    "(MS and PhD)",
+    "(MWR)",
+    "(MEME or MEME/MBA)",
+    "(MEng, MS, and PhD)",
+    "(MSAT)",
+    "(EdD)",
+    "(MHA)",
+    "(MPH)",
+    "(MPA)",
+    "(MARCH)",
+    "(MCRP)",
+    "(MLA)",
+    "(MOT)",
+    "(OTD)",
+    "(DPT)",
+    "(MSW)",
+)
+FIELDS = ("source", "program", "degree", "url")
 MAX_WORKERS = 8
 LOG = logging.getLogger(__name__)
 
 
 def scrape_directory(department, url):
-    """Fetch one page and extract data only from anchors with mailto: hrefs."""
+    """Fetch a page and collect links with one or more degree labels."""
     response = requests.get(
         url,
         timeout=30,
@@ -29,23 +55,25 @@ def scrape_directory(department, url):
     records = []
 
     for anchor in soup.find_all("a", href=True):
-        href = anchor["href"].strip()
-        if not href.lower().startswith("mailto:"):
+        label = re.sub(r"\s+", " ", anchor.get_text(" ", strip=True))
+        matching_labels = [
+            degree
+            for degree in DEGREE_LABELS
+            if degree.casefold() in label.casefold()
+        ]
+        if not matching_labels:
             continue
 
-        address = unquote(urlsplit(href).path.removeprefix("mailto:"))
-        if not address:
-            continue
-
-        label = anchor.get_text(" ", strip=True)
-        name = "" if "@" in label else label
         records.append(
             {
-                "source": url,
+                "source": response.url,
+                "program": label,
+                "degree": "; ".join(matching_labels),
+                "url": urljoin(response.url, anchor["href"].strip()),
             }
         )
 
-    LOG.info("Found %d mailto links at %s", len(records), url)
+    LOG.info("Found %d matching links at %s", len(records), response.url)
     return records
 
 
@@ -63,10 +91,10 @@ def main():
         for future in as_completed(futures):
             records.extend(future.result())
 
-    unique = {(row["source"]): row for row in records}
+    unique = {row["url"]: row for row in records}
     rows = sorted(
         unique.values(),
-        key=lambda row: (row["department"], row["name"], row["email"]),
+        key=lambda row: (row["program"], row["degree"], row["url"]),
     )
 
     with open(OUTPUT, "w", newline="", encoding="utf-8") as output:
