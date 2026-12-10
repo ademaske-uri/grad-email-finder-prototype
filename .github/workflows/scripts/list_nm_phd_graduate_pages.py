@@ -80,32 +80,46 @@ def normalized_text(anchor):
 
 
 def find_graduate_link(start_url):
-    """Find Graduate or Students only inside an About or People dropdown list."""
-    fetched = fetch_soup(start_url)
-    if not fetched:
-        return None
-
-    final_url, soup = fetched
+    """Find Graduate or Students links in About/People dropdowns and pages."""
+    pending = [start_url]
+    visited = set()
     target_labels = {"graduate", "students", "graduate students"}
     menu_labels = {"about", "people"}
 
-    # Locate About/People menu items, then inspect only their nested lists.
-    for menu_anchor in soup.find_all("a", href=True):
-        if normalized_text(menu_anchor) not in menu_labels:
+    while pending:
+        page_url = pending.pop(0)
+        if page_url in visited:
+            continue
+        visited.add(page_url)
+
+        fetched = fetch_soup(page_url)
+        if not fetched:
             continue
 
-        menu_item = menu_anchor.find_parent("li")
-        if menu_item is None:
-            continue
+        final_url, soup = fetched
+        visited.add(final_url)
 
-        for menu_list in menu_item.find_all("ul"):
-            for anchor in menu_list.find_all("a", href=True):
-                if normalized_text(anchor) not in target_labels:
-                    continue
+        for menu_anchor in soup.find_all("a", href=True):
+            if normalized_text(menu_anchor) not in menu_labels:
+                continue
 
-                href = anchor["href"].strip()
-                if href:
-                    return urljoin(final_url, href)
+            # Search only dropdown lists belonging to this About/People item.
+            menu_item = menu_anchor.find_parent("li")
+            if menu_item:
+                dropdowns = menu_item.find_all("ul", class_="dropdown-menu")
+                for dropdown in dropdowns:
+                    for anchor in dropdown.find_all("a", href=True):
+                        if normalized_text(anchor) in target_labels:
+                            href = anchor["href"].strip()
+                            if href:
+                                return urljoin(final_url, href)
+
+            # Also visit the About/People page when its link has a destination.
+            menu_href = menu_anchor["href"].strip()
+            if menu_href:
+                linked_url = urljoin(final_url, menu_href)
+                if linked_url not in visited:
+                    pending.append(linked_url)
 
     return None
 
