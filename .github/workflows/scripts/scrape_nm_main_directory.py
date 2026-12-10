@@ -8,18 +8,11 @@ from urllib.parse import unquote, urlsplit
 import requests
 from bs4 import BeautifulSoup
 
-OUTPUT = "nm-graduate-students.csv"
+OUTPUT = "nm-graduate-programs.csv"
 DIRECTORIES = {
-    "Physics (University of New Mexico)": "https://physics.unm.edu/people/graduate/index.html",
-    "Economics (University of New Mexico)": "https://econ.unm.edu/people/graduates/index.html",
-    "Biology (University of New Mexico)": "https://biology.unm.edu/people/grad-students/index.html",
-    "Chemistry (New Mexico State University)": "https://chemistry.nmsu.edu/students/standard-page.html",
-    "Physical Education and Sport (New Mexico State University)": "https://pes.nmsu.edu/graduate/directory.html",
-    "Anthropology (University of New Mexico)": "https://anthropology.unm.edu/people/grad-students/index.html",
-    "Physics (New Mexico State University)": "https://phys.nmsu.edu/facultydirectory/grad-student-directory.html",
-    "Political Science (University of New Mexico)": "https://polisci.unm.edu/people/graduate-students/index.html",
-}
-FIELDS = ("name", "department", "position", "email", "source")
+    "Grad Program (University of New Mexico)": "https://grad.unm.edu/graduate-programs/degrees-advisors-instructions.html",
+    }
+FIELDS = ("source")
 MAX_WORKERS = 8
 LOG = logging.getLogger(__name__)
 
@@ -48,10 +41,6 @@ def scrape_directory(department, url):
         name = "" if "@" in label else label
         records.append(
             {
-                "name": name,
-                "department": department,
-                "position": "Graduate Student",
-                "email": address,
                 "source": url,
             }
         )
@@ -74,7 +63,7 @@ def main():
         for future in as_completed(futures):
             records.extend(future.result())
 
-    unique = {(row["email"].lower(), row["source"]): row for row in records}
+    unique = {(row["source"]): row for row in records}
     rows = sorted(
         unique.values(),
         key=lambda row: (row["department"], row["name"], row["email"]),
