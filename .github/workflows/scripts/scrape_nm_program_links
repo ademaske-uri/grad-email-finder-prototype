@@ -11,16 +11,7 @@ from bs4 import BeautifulSoup
 
 OUTPUT = "nm-graduate-programs.csv"
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-PROFILE_CSV = REPOSITORY_ROOT / "sph-phd-student-profiles.csv"
-DIRECTORIES = {
-    "Philosophy": "https://philosophy.emory.edu/graduate/students.html",
-    "Economics": "https://economics.emory.edu/people/students.html",
-    "History": "https://history.emory.edu/people/graduate-students.html",
-    "Rollins School of Public Health": "https://sph.emory.edu/phd-student-directory",
-    "Political Science": "https://polisci.emory.edu/people/graduate-students.html",
-    "African American Studies": "https://aas.emory.edu/people/graduate-students.html",
-    "Mathematics": "https://mathematics.emory.edu/people/grad-students.html",
-}
+PROFILE_CSV = REPOSITORY_ROOT / "nm-graduate-programs.csv"
 FIELDS = ("name", "department", "position", "email", "source")
 MAX_WORKERS = 8
 LOG = logging.getLogger(__name__)
