@@ -5,6 +5,8 @@ import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urljoin
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 import requests
 from bs4 import BeautifulSoup
@@ -38,34 +40,52 @@ def load_directories():
 
 
 def scrape_directory(url):
-    """Return the first link whose <strong> text is 'Click here'."""
-    response = requests.get(
-        url,
-        timeout=30,
-        headers={"User-Agent": "NM directory research scraper"},
+    """Return the first 'Click here' link, or skip the page if its request fails."""
+    retry = Retry(
+        total=3,
+        connect=3,
+        read=2,
+        status=3,
+        backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset({"GET"}),
+        respect_retry_after_header=True,
     )
-    response.raise_for_status()
-    soup = BeautifulSoup(response.text, "html.parser")
+    adapter = HTTPAdapter(max_retries=retry)
 
-    for anchor in soup.find_all("a", href=True):
-        strong = anchor.find("strong")
-        if not strong:
-            continue
+    try:
+        with requests.Session() as session:
+            session.mount("https://", adapter)
+            session.mount("http://", adapter)
+            response = session.get(
+                url,
+                timeout=(10, 30),
+                headers={"User-Agent": "NM directory research scraper"},
+            )
+            response.raise_for_status()
 
-        label = " ".join(strong.get_text(" ", strip=True).split())
-        if label.casefold() != "click here":
-            continue
+        soup = BeautifulSoup(response.text, "html.parser")
 
-        program_url = urljoin(response.url, anchor["href"].strip())
-        record = {
-            "source": response.url,
-            "program": program_url,
-        }
-        LOG.info("Found program link at %s: %s", response.url, program_url)
-        return record
+        for anchor in soup.find_all("a", href=True):
+            strong = anchor.find("strong")
+            if not strong:
+                continue
 
-    LOG.info("No 'Click here' link found at %s", response.url)
-    return None
+            label = " ".join(strong.get_text(" ", strip=True).split())
+            if label.casefold() == "click here":
+                program_url = urljoin(response.url, anchor["href"].strip())
+                LOG.info("Found program link at %s: %s", response.url, program_url)
+                return {
+                    "source": response.url,
+                    "program": program_url,
+                }
+
+        LOG.info("No 'Click here' link found at %s", response.url)
+        return None
+
+    except requests.exceptions.RequestException:
+        LOG.exception("Could not fetch %s; skipping this page", url)
+        return None
 
 
 def main():
@@ -80,7 +100,12 @@ def main():
             futures = [pool.submit(scrape_directory, url) for url in urls]
 
             for future in as_completed(futures):
-                record = future.result()
+                try:
+                    record = future.result()
+                except Exception:
+                    LOG.exception("A crawl task failed; continuing with the remaining pages")
+                    continue
+            
                 if record:
                     records.append(record)
 
