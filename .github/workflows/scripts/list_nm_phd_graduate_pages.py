@@ -80,44 +80,32 @@ def normalized_text(anchor):
 
 
 def find_graduate_link(start_url):
-    """Search the starting page and related About/People pages for Graduate."""
-    pending = [start_url]
-    visited = set()
+    """Find Graduate or Students only inside an About or People dropdown list."""
+    fetched = fetch_soup(start_url)
+    if not fetched:
+        return None
 
-    while pending:
-        page_url = pending.pop(0)
-        if page_url in visited:
+    final_url, soup = fetched
+    target_labels = {"graduate", "students", "graduate students"}
+    menu_labels = {"about", "people"}
+
+    # Locate About/People menu items, then inspect only their nested lists.
+    for menu_anchor in soup.find_all("a", href=True):
+        if normalized_text(menu_anchor) not in menu_labels:
             continue
-        visited.add(page_url)
 
-        fetched = fetch_soup(page_url)
-        if not fetched:
+        menu_item = menu_anchor.find_parent("li")
+        if menu_item is None:
             continue
 
-        final_url, soup = fetched
-        visited.add(final_url)
+        for menu_list in menu_item.find_all("ul"):
+            for anchor in menu_list.find_all("a", href=True):
+                if normalized_text(anchor) not in target_labels:
+                    continue
 
-        # Search this page for either desired link.
-        for anchor in soup.find_all("a", href=True):
-            if normalized_text(anchor) in {"graduate", "students", "graduate students"}:
                 href = anchor["href"].strip()
                 if href:
                     return urljoin(final_url, href)
-
-        # If not found, search pages linked through About or People.
-        for anchor in soup.find_all("a", href=True):
-            if normalized_text(anchor) not in {"about", "people"}:
-                continue
-
-            href = anchor["href"].strip()
-            if not href:
-                # A dropdown link with an empty href refers to this page.
-                # This page was already searched above.
-                continue
-
-            linked_url = urljoin(final_url, href)
-            if linked_url not in visited:
-                pending.append(linked_url)
 
     return None
 
