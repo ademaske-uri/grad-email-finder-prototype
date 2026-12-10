@@ -125,17 +125,17 @@ def find_graduate_link(start_url):
 
 
 def page_has_mailto(url):
-    """Return Yes/No for mailto links, or Unknown if the page cannot be fetched."""
+    """Return Yes if the page has at least three mailto links."""
     fetched = fetch_soup(url)
     if not fetched:
         return "Unknown"
 
     _, soup = fetched
-    has_mailto = any(
+    mailto_count = sum(
         anchor["href"].strip().lower().startswith("mailto:")
         for anchor in soup.find_all("a", href=True)
     )
-    return "Yes" if has_mailto else "No"
+    return "Yes" if mailto_count >= 3 else "No"
 
 
 def scrape_start_page(source_url):
