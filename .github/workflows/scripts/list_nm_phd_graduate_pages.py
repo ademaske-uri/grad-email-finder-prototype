@@ -83,7 +83,7 @@ def find_graduate_link(start_url):
     """Find Graduate or Students links in About/People dropdowns and pages."""
     pending = [start_url]
     visited = set()
-    target_labels = {"graduate", "students", "graduate students"}
+    target_labels = {"graduate", "students", "grad students", "graduate students"}
     menu_labels = {"about", "people"}
 
     while pending:
