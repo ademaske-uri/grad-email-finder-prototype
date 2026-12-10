@@ -97,9 +97,9 @@ def find_graduate_link(start_url):
         final_url, soup = fetched
         visited.add(final_url)
 
-        # Search this page for the desired Graduate link.
+        # Search this page for either desired link.
         for anchor in soup.find_all("a", href=True):
-            if normalized_text(anchor) == "graduate":
+            if normalized_text(anchor) in {"graduate", "students", "graduate students"}:
                 href = anchor["href"].strip()
                 if href:
                     return urljoin(final_url, href)
