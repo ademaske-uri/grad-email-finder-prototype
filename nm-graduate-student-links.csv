@@ -1,7 +1,7 @@
 source,graduate,has_mailto
 https://americanstudies.unm.edu,https://americanstudies.unm.edu/about-us/people/graduate-students.html,No
 https://architecture.unm.edu/admissions/index.html,,Not found
-https://biology.unm.edu/graduate/index.html,,Not found
+https://biology.unm.edu/graduate/index.html,https://biology.unm.edu/people/grad-students/index.html,Yes
 https://bme.unm.edu/,,Not found
 https://cbe.unm.edu/programs-and-degrees/graduate/index.html,,Not found
 https://chemistry.unm.edu,,Not found
@@ -27,7 +27,7 @@ https://ece.unm.edu/graduate/index.html,,Not found
 https://econ.unm.edu/,https://econ.unm.edu/people/graduates/index.html,Yes
 https://english.unm.edu/grad/prospective-students/programs/ma/,https://english.unm.edu/about-us/people/grad-students/index.html,No
 https://english.unm.edu/grad/prospective-students/programs/phd/,https://english.unm.edu/about-us/people/grad-students/index.html,No
-https://eps.unm.edu/graduate/index.html,,Not found
+https://eps.unm.edu/graduate/index.html,https://eps.unm.edu/people/grad-students/index.html,Yes
 https://finearts.unm.edu/academics/degrees/graduate-degrees/ma-art-education/,,Not found
 https://finearts.unm.edu/academics/degrees/graduate-degrees/ma-art-history/,,Not found
 https://finearts.unm.edu/academics/departments/theatre-dance/,,Not found
