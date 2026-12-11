@@ -34,11 +34,11 @@ jobs:
       #- name: Scrape for grad programs links
       #  run: python .github/workflows/scripts/list_nm_phd_graduate_pages.py
 
-      - name: Scrape for grad programs links
-        run: python .github/workflows/scripts/list_nm_phd_student_profiles.py
-
-      #- name: Scrape directory mailto links
+      #- name: Scrape for grad programs links
       #  run: python .github/workflows/scripts/list_nm_phd_student_profiles.py
+
+      - name: Scrape directory mailto links
+        run: python .github/workflows/scripts/scrape_nm_grad_student_emails.py
 
       - name: Commit and push if the data changed
         run: |
