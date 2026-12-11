@@ -11,6 +11,7 @@ Usage:
 import argparse
 import csv
 import logging
+from collections import deque
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit, urlunsplit
 
@@ -19,26 +20,36 @@ from bs4 import BeautifulSoup
 
 USER_AGENT = "UNMGraduateStudentProfileFinder/1.0 (polite public-page research crawler)"
 LOG = logging.getLogger(__name__)
+
 SKIP_URL = "https://laii.unm.edu/people/students/index.html"
-REPLACEMENT_URL = "https://laii.unm.edu/people/students/las-graduates/index.html"
+REPLACEMENT_URL = (
+    "https://laii.unm.edu/people/students/las-graduates/index.html"
+)
+
 
 def is_unm_profile_url(href, base_url):
-    """Return a canonical URL for a matching UNM student profile, or None."""
+    """Return a matching UNM student-page URL, or None if it doesn't match."""
     absolute, _ = urldefrag(urljoin(base_url, href))
     parts = urlsplit(absolute)
     hostname = (parts.hostname or "").lower()
     path = parts.path.lower()
 
+    is_people_path = (
+        path.startswith("/about-us/people/")
+        or path.startswith("/people/")
+    )
+
     if (
         parts.scheme not in ("http", "https")
         or not (hostname == "unm.edu" or hostname.endswith(".unm.edu"))
-        or not path.startswith("/about-us/people/")
+        or not is_people_path
         or not path.endswith(".html")
         or not any(term in path for term in ("grad", "student"))
     ):
         return None
 
     return urlunsplit(("https", parts.netloc, parts.path, "", ""))
+
 
 def replace_skipped_url(url, base_url=None):
     """Use the LAII graduates page instead of its general students index."""
@@ -52,6 +63,7 @@ def replace_skipped_url(url, base_url=None):
         return REPLACEMENT_URL
 
     return absolute
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -74,17 +86,15 @@ def main():
         required_columns = {"url", "has_mailto"}
         if not reader.fieldnames or not required_columns.issubset(reader.fieldnames):
             parser.error("input CSV must contain 'url' and 'has_mailto' columns")
+
         source_urls = [
             row["url"].strip()
             for row in reader
             if row.get("has_mailto", "").strip().lower() == "no"
             and row.get("url", "").strip()
         ]
-    
-    queued_urls = [replace_skipped_url(url) for url in source_urls]
-    
-    profile_urls = set()
-        queued_urls = [replace_skipped_url(url) for url in source_urls]
+
+    queued_urls = deque(replace_skipped_url(url) for url in source_urls)
     crawled_urls = set()
     profile_urls = set()
 
@@ -92,7 +102,7 @@ def main():
         session.headers.update({"User-Agent": USER_AGENT})
 
         while queued_urls:
-            source_url = queued_urls.pop(0)
+            source_url = queued_urls.popleft()
             canonical_source = source_url.rstrip("/")
 
             if canonical_source in crawled_urls:
@@ -109,29 +119,23 @@ def main():
             soup = BeautifulSoup(response.content, "html.parser")
 
             for anchor in soup.find_all("a", href=True):
-    linked_url = replace_skipped_url(anchor["href"], response.url)
+                linked_url = replace_skipped_url(anchor["href"], response.url)
 
-    # The specified students index is replaced by the graduates index.
-    if linked_url == REPLACEMENT_URL:
-        if linked_url not in crawled_urls:
-            queued_urls.append(linked_url)
-        continue
+                # Crawl the replacement index, but don't include it as a profile.
+                if linked_url == REPLACEMENT_URL:
+                    if linked_url.rstrip("/") not in crawled_urls:
+                        queued_urls.append(linked_url)
+                    continue
 
-    url = is_unm_profile_url(linked_url, response.url)
-       if (
-        parts.scheme not in ("http", "https")
-        or not (hostname == "unm.edu" or hostname.endswith(".unm.edu"))
-        or "/people/" not in path
-        or not path.endswith(".html")
-        or not any(term in path for term in ("grad", "student"))
-    ):
-        return None
+                profile_url = is_unm_profile_url(linked_url, response.url)
+                if not profile_url:
+                    continue
 
-    profile_urls.add(url)
-    if url.rstrip("/") not in crawled_urls:
-        queued_urls.append(url)
-        
-            LOG.info("Scanned URL %d: %s", len(crawled_urls), source_url)
+                profile_urls.add(profile_url)
+                if profile_url.rstrip("/") not in crawled_urls:
+                    queued_urls.append(profile_url)
+
+            LOG.info("Scanned %s", source_url)
 
     rows = [{"url": url} for url in sorted(profile_urls)]
     with open(args.output, "w", newline="", encoding="utf-8") as output:
