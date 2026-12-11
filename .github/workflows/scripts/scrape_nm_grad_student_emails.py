@@ -137,8 +137,8 @@ def main():
                 records.extend(future.result())
 
     unique = {
-        (row["email"].lower(), row["source"]): row
-        for row in records
+    row["email"].strip().lower(): row
+    for row in records
     }
     rows = sorted(
         unique.values(),
