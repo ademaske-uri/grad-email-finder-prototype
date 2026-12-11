@@ -99,9 +99,9 @@ def main():
         default=DEFAULT_INPUT_URL,
         help="Input CSV path or URL (default: %(default)s)",
     )
-    parser.add_argument(
+     parser.add_argument(
         "--output",
-        default=repo_root / "nm-graduate-student-profiles.csv",
+        default=repo_root / "nm-student-profiles.csv",
         help="CSV output path (default: %(default)s)",
     )
     args = parser.parse_args()
