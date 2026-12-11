@@ -1,4 +1,4 @@
-"""Collect only mailto links and their anchor labels from NM directory pages."""
+"""Collect mailto links and their anchor labels from NM directory/profile pages."""
 
 import csv
 import logging
@@ -10,52 +10,89 @@ import requests
 from bs4 import BeautifulSoup
 
 OUTPUT = "nm-graduate-students.csv"
-REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
-PROFILE_CSV = REPOSITORY_ROOT / "nm-phd-student-profiles.csv"
-PROFILE_CSV = REPOSITORY_ROOT / "nm-graduate-student-links.csv"
-FIELDS = ("name", "department", "position", "email", "source")
+LINKS_CSV_NAME = "nm-graduate-student-links.csv"
+PROFILES_CSV_NAME = "nm-student-profiles.csv"
+
+FIELDS = ("name", "anchor_label", "department", "position", "email", "source")
 MAX_WORKERS = 8
 LOG = logging.getLogger(__name__)
 
 
-def load_directories():
-    """Add validated Rollins profile URLs from the generated CSV to DIRECTORIES."""
-    directories = dict(DIRECTORIES)
+def find_repository_root():
+    """Find the directory containing both input CSVs."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / LINKS_CSV_NAME).is_file() and (parent / PROFILES_CSV_NAME).is_file():
+            return parent
 
-    if not PROFILE_CSV.is_file():
-        raise FileNotFoundError(f"Profile URL CSV not found: {PROFILE_CSV}")
+    raise FileNotFoundError(
+        f"Could not find {LINKS_CSV_NAME} and {PROFILES_CSV_NAME} "
+        "in the script's parent directories."
+    )
 
-    with PROFILE_CSV.open(newline="", encoding="utf-8") as profiles:
-        for row in csv.DictReader(profiles):
-            url = (row.get("url") or "").strip()
-            parts = urlsplit(url)
 
-            if (parts.scheme != "https"
-                    or parts.hostname != "sph.emory.edu"
-                    or not parts.path.startswith("/profile/phd-student/")):
-                LOG.warning("Skipping invalid Rollins profile URL: %s", url)
+REPOSITORY_ROOT = find_repository_root()
+LINKS_CSV = REPOSITORY_ROOT / LINKS_CSV_NAME
+PROFILES_CSV = REPOSITORY_ROOT / PROFILES_CSV_NAME
+
+
+def is_nm_url(url):
+    """Accept only HTTPS URLs on unm.edu domains."""
+    parts = urlsplit(url)
+    hostname = (parts.hostname or "").lower()
+    return (
+        parts.scheme.lower() == "https"
+        and (hostname == "unm.edu" or hostname.endswith(".unm.edu"))
+    )
+
+
+def department_from_url(url):
+    """Use the first non-www hostname component as a department label."""
+    hostname = (urlsplit(url).hostname or "").lower()
+    parts = [part for part in hostname.split(".") if part and part != "www"]
+    return parts[0].replace("-", " ").title() if parts else ""
+
+
+def load_targets():
+    """Load qualifying graduate-directory URLs and all student-profile URLs."""
+    targets = {}
+
+    with LINKS_CSV.open(newline="", encoding="utf-8") as links:
+        for row in csv.DictReader(links):
+            if (row.get("has_mailto") or "").strip().lower() != "yes":
                 continue
 
-            slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
-            if slug:
-                directories[f"Rollins School of Public Health: {slug}"] = url
+            # In this CSV, the graduate-page column is named "graduate".
+            url = (row.get("graduate") or "").strip()
+            if url and is_nm_url(url):
+                targets[url] = department_from_url(url)
+            elif url:
+                LOG.warning("Skipping invalid NM graduate URL: %s", url)
 
-    LOG.info(
-        "Loaded %d Rollins profile URLs from %s",
-        len(directories) - len(DIRECTORIES),
-        PROFILE_CSV,
-    )
-    return directories
+    with PROFILES_CSV.open(newline="", encoding="utf-8") as profiles:
+        for row in csv.DictReader(profiles):
+            url = (row.get("url") or "").strip()
+            if url and is_nm_url(url):
+                targets.setdefault(url, department_from_url(url))
+            elif url:
+                LOG.warning("Skipping invalid NM profile URL: %s", url)
+
+    LOG.info("Loaded %d unique URLs", len(targets))
+    return targets
 
 
-def scrape_directory(department, url):
-    """Fetch one page and extract data only from anchors with href starting mailto:"""
-    response = requests.get(
-        url,
-        timeout=30,
-        headers={"User-Agent": "Emory directory research scraper"},
-    )
-    response.raise_for_status()
+def scrape_page(url, department):
+    """Fetch one page and extract data only from anchors with mailto: hrefs."""
+    try:
+        response = requests.get(
+            url,
+            timeout=30,
+            headers={"User-Agent": "NM directory research scraper"},
+        )
+        response.raise_for_status()
+    except requests.RequestException:
+        LOG.exception("Could not fetch %s", url)
+        return []
+
     soup = BeautifulSoup(response.text, "html.parser")
     records = []
 
@@ -64,15 +101,16 @@ def scrape_directory(department, url):
         if not href.lower().startswith("mailto:"):
             continue
 
-        address = unquote(urlsplit(href).path.removeprefix("mailto:"))
+        # urlsplit() returns the address in the path for mailto: links.
+        address = unquote(urlsplit(href).path).removeprefix("mailto:").strip()
         if not address:
             continue
 
         label = anchor.get_text(" ", strip=True)
-        name = "" if "@" in label else label
         records.append(
             {
-                "name": name,
+                "name": "" if "@" in label else label,
+                "anchor_label": label,
                 "department": department,
                 "position": "Graduate Student",
                 "email": address,
@@ -86,31 +124,39 @@ def scrape_directory(department, url):
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
-    directories = load_directories()
+    targets = load_targets()
     records = []
 
-    with ThreadPoolExecutor(
-        max_workers=min(MAX_WORKERS, len(directories))
-    ) as pool:
-        futures = {
-            pool.submit(scrape_directory, department, url): url
-            for department, url in directories.items()
-        }
-        for future in as_completed(futures):
-            records.extend(future.result())
+    if targets:
+        with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(targets))) as pool:
+            futures = {
+                pool.submit(scrape_page, url, department): url
+                for url, department in targets.items()
+            }
+            for future in as_completed(futures):
+                records.extend(future.result())
 
-    unique = {(row["email"].lower(), row["source"]): row for row in records}
+    unique = {
+        (row["email"].lower(), row["source"]): row
+        for row in records
+    }
     rows = sorted(
         unique.values(),
-        key=lambda row: (row["department"], row["name"], row["email"]),
+        key=lambda row: (
+            row["department"],
+            row["name"],
+            row["email"].lower(),
+            row["source"],
+        ),
     )
 
-    with open(OUTPUT, "w", newline="", encoding="utf-8") as output:
+    output_path = REPOSITORY_ROOT / OUTPUT
+    with output_path.open("w", newline="", encoding="utf-8") as output:
         writer = csv.DictWriter(output, fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(rows)
 
-    LOG.info("Wrote %d records to %s", len(rows), OUTPUT)
+    LOG.info("Wrote %d records to %s", len(rows), output_path)
 
 
 if __name__ == "__main__":
